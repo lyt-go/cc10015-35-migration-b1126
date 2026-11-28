@@ -65,7 +65,8 @@
         <h3>登记{{ meta.entity }}</h3>
         <label v-for="field in meta.fields" :key="field" class="create-field">
           <span>{{ field }}</span>
-          <input v-model="createValues[field]" :data-testid="`create-${field}`" required />
+          <input v-model="createValues[field]" :data-testid="`create-${field}`"
+            :required="isRequired(field)" />
         </label>
         <div class="page-actions">
           <button class="btn" type="button" @click="showCreate = false">取消</button>
@@ -110,6 +111,11 @@ const statusSummary = computed(() =>
 )
 
 function resetFilters() { filters.value = {}; void reload() }
+
+// 样品登记允许库管先只录样品编号，缺来源的登记会在后端挂到「待核」身份上。
+function isRequired(field: string): boolean {
+  return meta.requiredFields ? meta.requiredFields.includes(field) : true
+}
 
 async function exportRows() {
   errorMessage.value = ''

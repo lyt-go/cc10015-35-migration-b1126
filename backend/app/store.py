@@ -20,6 +20,8 @@ class Store:
         self._global_lock = threading.Lock()
         # 回滚日志：{transaction_id: {module, entry_id, before_snapshot}}
         self._rollback_log: dict[str, dict] = {}
+        # 单调递增的业务序号，回滚后也不回收，避免身份编号被重复使用。
+        self._sequences: dict[str, int] = {}
         # 重试配置
         self._retry_max: int = 3
         self._retry_delay: float = 0.01
@@ -31,6 +33,7 @@ class Store:
         }
         self._idempotent_keys.clear()
         self._rollback_log.clear()
+        self._sequences.clear()
 
     def reset(self) -> None:
         """重置所有数据回到初始种子状态。"""
@@ -44,10 +47,39 @@ class Store:
             return self._locks[key]
 
     def module_names(self) -> list[str]:
-        return sorted(self._tables)
+        """对外可见的业务模块；下划线开头的是迁移日志等内部表。"""
+        return sorted(name for name in self._tables if not name.startswith("_"))
 
     def rows(self, module: str) -> list[dict[str, Any]]:
         return self._tables.setdefault(module, [])
+
+    def next_id(self, module: str) -> int:
+        """返回模块内下一个自增 id。
+
+        id 只增不减：回滚日志恢复旧表后，重新迁移也不会和已废弃记录撞 id。
+        """
+        current_max = max(
+            (int(row.get("id", 0)) for row in self.rows(module)), default=0,
+        )
+        with self._global_lock:
+            seq = max(self._sequences.get(f"id:{module}", 0), current_max) + 1
+            self._sequences[f"id:{module}"] = seq
+            return seq
+
+    def delete(self, module: str, entry_id: int) -> bool:
+        """按 id 删除一条记录；返回是否删除成功。"""
+        rows = self.rows(module)
+        for index, row in enumerate(rows):
+            if int(row.get("id", 0)) == entry_id:
+                rows.pop(index)
+                return True
+        return False
+
+    def next_seq(self, name: str) -> int:
+        """分配下一个业务序号；只增不减，回滚不会导致编号复用。"""
+        with self._global_lock:
+            self._sequences[name] = self._sequences.get(name, 0) + 1
+            return self._sequences[name]
 
     def find(self, module: str, entry_id: int) -> dict[str, Any] | None:
         for row in self.rows(module):

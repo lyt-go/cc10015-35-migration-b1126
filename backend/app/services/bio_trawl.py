@@ -45,15 +45,25 @@ class BioTrawlService(BaseModuleService):
         return entry, f"{self.ENTITY}已{action}"
 
     def _register_samples(self, entry: dict[str, Any]) -> None:
-        """完成分拣后自动将渔获物样品登记到样品管理模块。"""
+        """完成分拣后自动将渔获物样品登记到样品管理模块。
+
+        分拣的样品编号按拖网记录派生，重复触发不会再登记第二份实物。
+        """
+        from app.services.sample_identity import identity_service
+
         station = entry.get("拖网站位", "")
         fisher = entry.get("操作人", "")
         record_time = entry.get("记录时间", "")
+        sample_no = f"BIO-{entry.get('id'):04d}"
+
+        existing = store.find_one_by("sample_registry", "样品编号", sample_no)
+        if existing:
+            identity_service.attach_registry_row(existing, source="bio_trawl")
+            return
 
         # 创建生物样品登记记录
         registry_rows = store.rows("sample_registry")
         new_id = max((int(r.get("id", 0)) for r in registry_rows), default=0) + 1
-        sample_no = f"BIO-{entry.get('id'):04d}"
         sample_entry = {
             "id": new_id,
             "样品编号": sample_no,
@@ -70,3 +80,4 @@ class BioTrawlService(BaseModuleService):
             "synced_from": "bio_trawl",
         }
         registry_rows.append(sample_entry)
+        identity_service.attach_registry_row(sample_entry, source="bio_trawl")

@@ -45,9 +45,16 @@ class SedimentSampleService(BaseModuleService):
         return entry, f"{self.ENTITY}已{action}"
 
     def _update_registry_on_split(self, entry: dict[str, Any]) -> None:
-        """分割后更新样品登记的存放信息。"""
+        """分割后更新样品登记的存放信息；同号时只更新同来源的那一份。"""
         sample_no = entry.get("样品编号", "")
+        station = entry.get("采样站位", "")
         existing = store.find_one_by("sample_registry", "样品编号", sample_no)
+        if existing is None:
+            return
+        candidates = store.find_by("sample_registry", "样品编号", sample_no)
+        same_station = [r for r in candidates if str(r.get("采集站位", "")) == str(station)]
+        if len(same_station) == 1:
+            existing = same_station[0]
         if existing:
             existing["保存方式"] = "分层保存（已分割）"
             existing["存放位置"] = f"沉积物库-{entry.get('采样站位', '')}"

@@ -61,6 +61,7 @@ npm run dev
 | 队员排班 | `crew_schedule` | 排班表 | 队员姓名、岗位职责、作业时段 |
 | 气象观测 | `weather_obs` | 气象记录 | 观测时间、风速风向、浪高数据 |
 | 样品登记 | `sample_registry` | 样品登记簿 | 样品编号、样品类型、采集站位 |
+| 样品身份 | `sample_identity` | 实物身份 | 身份编号、样品编号、航次编号、采集站位 |
 | 分析申请 | `analysis_request` | 分析申请单 | 申请样品、分析项目、分析方法 |
 | 航次日志 | `cruise_log` | 航海日志 | 记录日期、船舶位置、作业内容 |
 | 仪器校准 | `instrument_calib` | 校准记录 | 仪器名称、校准项目、标准参数 |
@@ -68,6 +69,22 @@ npm run dev
 | 数据传输 | `data_transfer` | 传输记录 | 数据内容、数据量、传输方式 |
 | 航迹记录 | `track_record` | 航迹点 | 记录时间、经纬度、航速 |
 | 成果汇编 | `results_compile` | 汇编报告 | 航次编号、成果类别、主要发现 |
+
+## 样品实物身份与存量迁移
+
+样品编号不再是实物主键。`sample_identity` 一份实物一行，`_sample_identity_code` 是受控的
+「样品编号 → 身份」对应表；同号样品（例如两个航次都采到 W17、水样与拖网样共用 W17）
+按航次/站位/类型区分，无法区分的保留待核，不会默认并成一份实物。
+
+- `POST /api/sample-identity/migrate[?dry_run=true]`：登记簿 → 实物身份并回填分析申请，可重复执行；
+- `POST /api/sample-identity/rollback`：回滚最近一次真正改过数据的迁移；
+- `GET /api/sample-identity/migration-receipt?request_id=`：能否沿原引用签收、还需补什么凭据；
+- `GET /api/sample-identity/codes`、`POST /api/sample-identity/codes/{id}/verify`：对应表与库管核对；
+- `GET /api/analysis-request/{id}/legacy-registry`：已批准申请当时引用的入库登记；
+- `GET /api/sample-identity/audit`：批准记录、待核项、实际库存。
+
+分析申请保留 `legacy_ref`（旧号码）与 `legacy_ref_source`（来源），迁移后追加 `identity_id`。
+同一实物只会有一份可领取的登记记录。
 
 ## 约定
 

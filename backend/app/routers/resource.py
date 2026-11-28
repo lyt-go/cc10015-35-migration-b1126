@@ -140,6 +140,90 @@ def cross_links() -> dict[str, Any]:
     return {"links": links}
 
 
+@router.get("/sample-identity/codes")
+def list_identity_codes(
+    sample_no: str | None = Query(default=None),
+    status: str | None = Query(default=None),
+) -> dict[str, Any]:
+    """样品身份对应表：编号 → 实物身份，含待核/歧义项。"""
+    from app.services.sample_identity import identity_service
+
+    items = identity_service.list_codes(sample_no=sample_no, status=status)
+    return {"items": items, "total": len(items)}
+
+
+@router.post("/sample-identity/migrate")
+def migrate_identities(dry_run: bool = Query(default=False)) -> dict[str, Any]:
+    """存量迁移：登记簿 → 实物身份，并回填分析申请引用。可重复执行。"""
+    from app.services.sample_identity import identity_service
+
+    return identity_service.migrate(dry_run=dry_run)
+
+
+@router.post("/sample-identity/rollback")
+def rollback_identities(receipt_id: str | None = Query(default=None)) -> dict[str, Any]:
+    """回滚最近一次迁移（或指定回执）。"""
+    from app.services.sample_identity import identity_service
+
+    result, message = identity_service.rollback(receipt_id)
+    return {"ok": result is not None, "message": message, "data": result}
+
+
+@router.get("/sample-identity/migration-receipt")
+def migration_receipt(
+    receipt_id: str | None = Query(default=None),
+    request_id: int | None = Query(default=None),
+) -> dict[str, Any]:
+    """迁移回执：这次还能否沿原引用签收、后续还需补什么身份凭据。"""
+    from app.services.sample_identity import identity_service
+
+    return identity_service.receipt(receipt_id=receipt_id, request_id=request_id)
+
+
+@router.get("/sample-identity/audit")
+def identity_audit() -> dict[str, Any]:
+    """追查批准记录、待核项和实际库存。"""
+    from app.services.sample_identity import identity_service
+
+    return identity_service.audit()
+
+
+@router.get("/sample-identity/inventory")
+def identity_inventory() -> dict[str, Any]:
+    """实际库存视图。"""
+    from app.services.sample_identity import identity_service
+
+    return identity_service.inventory()
+
+
+@router.post("/sample-identity/codes/{code_id}/verify")
+def verify_identity_code(code_id: int, payload: EntryPayload) -> ActionResult:
+    """库管核对对应关系；可补录缺失的来源字段。"""
+    from app.services.sample_identity import identity_service
+
+    values = payload.values or {}
+    row, message = identity_service.verify_code(
+        code_id,
+        operator=str(values.get("核对人") or "库管"),
+        station=values.get("采集站位"),
+        cruise=values.get("航次编号"),
+        sample_type=values.get("样品类型"),
+        note=str(values.get("说明") or ""),
+    )
+    return ActionResult(ok=row is not None, message=message, entry=row)
+
+
+@router.get("/analysis-request/{request_id}/legacy-registry")
+def legacy_registry_for_request(request_id: int) -> dict[str, Any]:
+    """查申请当时引用的入库登记（升级、迁移后仍可读）。"""
+    from app.services.sample_identity import identity_service
+
+    result = identity_service.legacy_registry_for_request(request_id)
+    if result is None:
+        raise HTTPException(status_code=404, detail=f"分析申请单 {request_id} 不存在")
+    return result
+
+
 @router.get("/{module}", response_model=PageResult[dict])
 def list_entries(
     module: str,

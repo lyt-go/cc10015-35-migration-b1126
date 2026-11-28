@@ -1,9 +1,14 @@
-"""分析申请领域服务：批准分析前需校验样品登记模块中对应样品是否已入库。"""
+"""分析申请领域服务：批准分析前按样品实物身份校验是否已入库。
+
+申请里保留旧引用（申请样品号码 + 来源），迁移后追加 identity_id 等新字段。
+已批准的历史申请仍可按旧号码查到当时引用的入库登记，不受升级影响。
+"""
 from __future__ import annotations
 
 from typing import Any
 
 from app.services.base import BaseModuleService
+from app.services.sample_identity import identity_service
 from app.store import store
 
 
@@ -31,17 +36,12 @@ class AnalysisRequestService(BaseModuleService):
         if store.is_idempotent(idempotent_key):
             return None, f"动作「{action}」已执行，请勿重复操作"
 
-        # 批准分析前校验样品是否已入库
+        # 批准分析前按实物身份校验；旧引用只在能唯一解析时才放行。
         if action == "批准分析":
-            sample_name = entry.get("申请样品", "")
-            registry_rows = store.find_by("sample_registry", "样品编号", sample_name)
-            if registry_rows:
-                sample = registry_rows[0]
-                if sample.get("status") not in ("已入库", "已移交"):
-                    return None, f"样品「{sample_name}」尚未入库（当前状态：{sample.get('status', '未知')}），不能批准分析申请"
-            # 如果样品不在登记簿中，也允许批准（可能是其他来源的样品）
+            _, problem = identity_service.check_identity_for_approval(entry)
+            if problem:
+                return None, problem
 
-        old_status = entry.get("status")
         entry["status"] = target
         entry["pending"] = target in ("草稿", "已提交")
         entry["abnormal"] = action in self.NEGATIVE_ACTIONS
@@ -49,3 +49,24 @@ class AnalysisRequestService(BaseModuleService):
         store.mark_idempotent(idempotent_key)
 
         return entry, f"{self.ENTITY}已{action}"
+
+    def create_entry(self, values: dict[str, Any]) -> tuple[dict[str, Any] | None, list[str]]:
+        entry, missing = super().create_entry(values)
+        if entry is None:
+            return None, missing
+        # 起草时能解析就顺手挂身份；解析不了不影响保存，批准时再校验。
+        for field in ("采集站位", "航次编号", "样品类型"):
+            if str(values.get(field) or "").strip():
+                entry[field] = str(values[field]).strip()
+        sample_ref = str(entry.get("申请样品", "")).strip()
+        entry["legacy_ref"] = sample_ref
+        entry["legacy_ref_source"] = "analysis_request.申请样品"
+        entry["legacy_registry_refs"] = identity_service._registry_snapshot(sample_ref)
+        identity = identity_service.resolve(sample_ref, **identity_service._request_hints(entry))
+        entry["identity_resolution"] = identity_service.code_status_for(sample_ref)
+        if identity is not None:
+            entry["identity_id"] = int(identity["id"])
+            entry["identity_no"] = identity.get("身份编号")
+            entry["identity_sample_no"] = identity.get("样品编号")
+            entry["identity_source"] = "创建时按对应表解析"
+        return entry, []

@@ -55,33 +55,51 @@ class SamplingRecordService(BaseModuleService):
         return entry, f"{self.ENTITY}已{action}"
 
     def _sync_to_registry(self, entry: dict[str, Any]) -> None:
-        """采样入库后自动在样品登记中创建或更新记录。"""
+        """采样入库后自动在样品登记中创建或更新记录。
+
+        同号样品按「编号 + 站位 + 类型」定位，不再只凭编号合并成一份实物。
+        """
+        from app.services.sample_identity import identity_service
+
         sample_no = entry.get("样品编号", "")
         sample_type = entry.get("样品类型", "")
         station = entry.get("采样站位", "")
+        cruise = entry.get("航次编号", "")
 
-        # 查找是否已存在
-        existing = store.find_one_by("sample_registry", "样品编号", sample_no)
+        existing = self._find_synced_registry_row(sample_no, station, sample_type)
         if existing:
             existing["status"] = "已登记"
             existing["pending"] = True
             existing["synced_from"] = "sampling_record"
-        else:
-            rows = store.rows("sample_registry")
-            new_id = max((int(r.get("id", 0)) for r in rows), default=0) + 1
-            new_entry = {
-                "id": new_id,
-                "样品编号": sample_no,
-                "样品类型": sample_type,
-                "采集站位": station,
-                "保存方式": "待确认",
-                "存放位置": "待分配",
-                "登记人": entry.get("采样人", ""),
-                "登记日期": entry.get("采样时间", ""),
-                "备注说明": "由采样记录自动创建",
-                "status": "待登记",
-                "pending": True,
-                "abnormal": False,
-                "synced_from": "sampling_record",
-            }
-            rows.append(new_entry)
+            identity_service.attach_registry_row(existing, source="sampling_record")
+            return
+
+        rows = store.rows("sample_registry")
+        new_id = max((int(r.get("id", 0)) for r in rows), default=0) + 1
+        new_entry = {
+            "id": new_id,
+            "样品编号": sample_no,
+            "样品类型": sample_type,
+            "采集站位": station,
+            "航次编号": cruise,
+            "保存方式": "待确认",
+            "存放位置": "待分配",
+            "登记人": entry.get("采样人", ""),
+            "登记日期": entry.get("采样时间", ""),
+            "备注说明": "由采样记录自动创建",
+            "status": "待登记",
+            "pending": True,
+            "abnormal": False,
+            "synced_from": "sampling_record",
+        }
+        rows.append(new_entry)
+        identity_service.attach_registry_row(new_entry, source="sampling_record")
+
+    @staticmethod
+    def _find_synced_registry_row(sample_no: str, station: str, sample_type: str) -> dict[str, Any] | None:
+        for row in store.find_by("sample_registry", "样品编号", sample_no):
+            if row.get("synced_from") != "sampling_record":
+                continue
+            if str(row.get("采集站位", "")) == str(station) and str(row.get("样品类型", "")) == str(sample_type):
+                return row
+        return None
